@@ -1,5 +1,32 @@
 WatchX
 
+## Phase 2 · Live camera preview
+
+Run the updated Python sources together using the same environment as the
+offline application. Include watchx_live.py. The existing Windows EXE predates
+these changes. Live capture requires OpenCV with webcam support or FFmpeg
+RTSP support and capture timeouts.
+
+1. Select **Live camera**. Choose Yes for a webcam (usually index 0) or No
+   for an authorized RTSP camera. Enter the camera URL only in the masked dialog.
+2. Enter a camera ID and optional location. A preview opens while the models
+   load. Green boxes show vehicle detections. Open Dashboard from the main
+   window for stable plate results. Camera access and model downloads may
+   require permissions or network connectivity on the first run.
+3. Use **Stop camera** or close the preview to stop. One camera can run at
+   a time. Failed opens and reads retry after 1, 2, 4, 8, 16 and then 30
+   seconds. Check the address, credentials and network if retries continue.
+   A stalled webcam driver may require stopping and restarting the camera.
+
+The stream URL is passed to the local worker via its environment and omitted
+from command arguments and saved records. Keep URLs, credentials and footage
+out of GitHub. Use trusted networks for RTSP. The current login is for demos.
+
+Live event times reflect receipt on the computer, not a camera clock. The
+preview is capped at five updates per second. Under load the worker skips
+older frames to limit delay and may miss detections. Each reconnect starts a
+new track history. Evidence accumulates locally until you remove it.
+
 ## Phase 1 · Local history
 
 Run `python watchx_desktop.py` with the existing WatchX dependencies. The

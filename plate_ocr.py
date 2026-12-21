@@ -1,5 +1,7 @@
 
 import cv2
+import watchx_live as live
+from threading import Thread
 import re
 import time
 import sys
@@ -84,35 +86,40 @@ print("Loading Fast Plate OCR...")
 plate_ocr = LicensePlateRecognizer("cct-s-v2-global-model")
 print("All models loaded successfully.\n")
 
-cap = cv2.VideoCapture(VIDEO_PATH)
-if not cap.isOpened():
-    raise RuntimeError(f"Could not open video: {VIDEO_PATH}")
-
-SOURCE_FPS = cap.get(cv2.CAP_PROP_FPS)
-WIDTH = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-HEIGHT = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-TOTAL_FRAMES = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-
-# Progress sent to the WatchX desktop application.
-last_progress = -1
-
-print("WatchX started.")
-print(f"Video: {VIDEO_PATH}")
-print(f"Resolution: {WIDTH} x {HEIGHT}")
-print(f"Source FPS: {SOURCE_FPS:.2f}")
-print("Background processing started.\n", flush=True)
-
-# ============================================================
-# Persistent history and isolated evidence for this import
+LIVE = VIDEO_PATH == "--live"
 db = store.connect(DATA_DIR)
-session_id = store.start_session(
-    db, VIDEO_PATH, os.getenv("WATCHX_CAMERA", ""), os.getenv("WATCHX_LOCATION", ""),
-    os.getenv("WATCHX_START", ""))
-root = store.evidence_root(DATA_DIR, session_id)
-VEHICLE_EVIDENCE_DIR = root / "vehicles"
-PLATE_EVIDENCE_DIR = root / "plates"
-for directory in (VEHICLE_EVIDENCE_DIR, PLATE_EVIDENCE_DIR):
-    directory.mkdir(parents=True, exist_ok=True)
+last_progress = -1
+SOURCE_FPS = TOTAL_FRAMES = 0
+camera = cap = None
+
+
+def new_session(label, start=""):
+    global session_id, VEHICLE_EVIDENCE_DIR, PLATE_EVIDENCE_DIR
+    session_id = store.start_session(
+        db, label, os.getenv("WATCHX_CAMERA", ""), os.getenv("WATCHX_LOCATION", ""), start)
+    root = store.evidence_root(DATA_DIR, session_id)
+    VEHICLE_EVIDENCE_DIR = root / "vehicles"
+    PLATE_EVIDENCE_DIR = root / "plates"
+    for directory in (VEHICLE_EVIDENCE_DIR, PLATE_EVIDENCE_DIR):
+        directory.mkdir(parents=True, exist_ok=True)
+
+
+def file_frames(capture):
+    number = 0
+    while all(capture.grab() for _ in range(FRAME_SKIP)):
+        ok, image = capture.retrieve()
+        if not ok:
+            break
+        number += FRAME_SKIP
+        yield 0, number, None, None, image
+
+
+def stop_on_input():
+    try:
+        os.read(0, 1)
+    finally:
+        camera.stop.set()
+
 
 vehicle_records = defaultdict(lambda: {
     "readings": [],
@@ -404,6 +411,8 @@ def run_ocr(crop):
             return_confidence=True
         )
     except Exception as e:
+        if LIVE:
+            raise
         print("OCR error:", e)
         return "", 0.0
 
@@ -667,7 +676,8 @@ def record_stable(vehicle, frame_no, frame):
     )
 
     store.record(db, session_id, frame_no, SOURCE_FPS, vehicle_id,
-                 vehicle["name"], plate, float(confidence), int(votes))
+                 vehicle["name"], plate, float(confidence), int(votes),
+                 received=received, elapsed=elapsed)
 
     print(
         f"[RECORDED] Vehicle ID: {vehicle_id} | "
@@ -684,29 +694,32 @@ def record_stable(vehicle, frame_no, frame):
 
 try:
 
-    while True:
+    if LIVE:
+        source = live.parse_source(os.environ.pop("WATCHX_LIVE_SOURCE"))
+        label = f"Webcam {source}" if isinstance(source, int) else "RTSP"
+        camera = live.Camera(source, lambda msg: print("LIVE:" + msg, flush=True))
+        Thread(target=stop_on_input, daemon=True).start()
+        frames = camera
+    else:
+        cap = cv2.VideoCapture(VIDEO_PATH)
+        if not cap.isOpened():
+            raise RuntimeError("Could not open input video")
+        SOURCE_FPS = cap.get(cv2.CAP_PROP_FPS)
+        TOTAL_FRAMES = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        new_session(VIDEO_PATH, os.getenv("WATCHX_START", ""))
+        frames = file_frames(cap)
 
-        # ------------------------------------------------------
-        # Grab frames efficiently.
-        # ------------------------------------------------------
-
-        ret = True
-
-        for _ in range(FRAME_SKIP):
-            ret = cap.grab()
-
-            if not ret:
-                break
-
-        if not ret:
-            break
-
-        ret, frame = cap.retrieve()
-
-        if not ret:
-            break
-
-        frame_number += FRAME_SKIP
+    previous = None
+    next_preview = 0
+    for generation, frame_number, received, elapsed, frame in frames:
+        if LIVE and generation != previous:
+            if previous is not None:
+                # Drop the old ByteTrack predictor and its identities.
+                vehicle_model = YOLO(VEHICLE_MODEL_PATH)
+            previous = generation
+            vehicle_records.clear()
+            processed_frames = 0
+            new_session(label)
         processed_frames += 1
 
         # ======================================================
@@ -729,6 +742,8 @@ try:
 
         except Exception as e:
 
+            if LIVE:
+                raise
             print(
                 "Vehicle detection error:",
                 e
@@ -791,6 +806,10 @@ try:
                     continue
 
         # ======================================================
+        if LIVE and time.monotonic() >= next_preview:
+            live.preview(frame, current_vehicles)
+            next_preview = time.monotonic() + 0.2
+
         # LICENSE PLATE DETECTION
         # ======================================================
 
@@ -811,6 +830,8 @@ try:
 
         except Exception as e:
 
+            if LIVE:
+                raise
             print(
                 "Plate detection error:",
                 e
@@ -1059,6 +1080,8 @@ try:
         # PROGRESS
         # ======================================================
 
+        if LIVE:
+            continue
         if TOTAL_FRAMES > 0:
             progress = int(
                 min(
@@ -1077,11 +1100,15 @@ try:
 
 finally:
 
-    cap.release()
+    if camera is not None:
+        camera.stop.set()
+    if cap is not None:
+        cap.release()
     db.close()
 
 
-print("PROGRESS:100", flush=True)
+if not LIVE:
+    print("PROGRESS:100", flush=True)
 print()
 print("=" * 64)
 print("WatchX processing completed.", flush=True)

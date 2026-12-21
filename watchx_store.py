@@ -94,12 +94,15 @@ def evidence_root(folder, sid):
     return root / sid
 
 
-def record(db, sid, frame, fps, vehicle_id, vehicle_type, plate, confidence, votes):
+def record(db, sid, frame, fps, vehicle_id, vehicle_type, plate, confidence, votes, *, received=None, elapsed=None):
     # Capture frame numbers are one-based. The first frame is at t=0.
     offset = (frame - 1) / fps if math.isfinite(fps) and fps > 0 else None
     origin = db.execute("SELECT started_at FROM sessions WHERE session_id=?", (sid,)).fetchone()[0]
     detected = None
-    if origin and offset is not None:
+    if received is not None:
+        detected = received.astimezone().isoformat(sep=" ", timespec="milliseconds")
+        offset = elapsed
+    elif origin and offset is not None:
         detected = (datetime.fromisoformat(origin) + timedelta(seconds=offset)).isoformat(
             sep=" ", timespec="milliseconds")
     with db:
