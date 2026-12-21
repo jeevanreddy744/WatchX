@@ -28,7 +28,7 @@ jobs:
           assert not valid_indian_plate('UNKNOWN')
           print('All 4 plate formatting checks passed')
           PY
-      - name: Test SQLite history and dashboard with synthetic data
+      - name: Test history, camera recovery, preview and desktop controls
         run: |
-          python -m pip install Pillow
-          xvfb-run -a python -m unittest -v test_watchx_store
+          python -m pip install Pillow opencv-python-headless
+          xvfb-run -a python -m unittest -v test_watchx_store test_watchx_live
