@@ -46,6 +46,8 @@ def connect(folder):
         CREATE INDEX IF NOT EXISTS plate_lookup ON detections(plate);
     """)
     try:
+        from watchx_ops import setup
+        setup(db)
         migrate(db, folder / "watchx_records.csv")
     except Exception:
         db.close()
@@ -82,6 +84,8 @@ def start_session(db, source, camera="", location="", start=""):
         db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?)",
                    (sid, Path(source).name, camera.strip() or "Unknown",
                     location.strip() or "Unknown", origin.isoformat() if origin else None, utc_now()))
+        db.execute("""INSERT INTO positions SELECT ?,lat,lon FROM cameras
+                      WHERE id=? AND location=?""", (sid, camera.strip(), location.strip()))
     return sid
 
 

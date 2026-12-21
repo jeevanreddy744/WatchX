@@ -29,13 +29,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 LOGO_FILE = BASE_DIR / "WatchX_Logo.png"
 
-# Authorized investigators
-AUTHORIZED_INVESTIGATORS = {
-    "24VE1A05HC": "WatchX@2026",
-    "24VE1AO5KD": "WatchX@2026",
-    "24VE1AO5JH": "WatchX@2026",
-    "24VE1A05HA": "WatchX@2026",
-}
+import watchx_ops as ops
+from tkinter import simpledialog
 
 # Colors
 BG = "#07111f"
@@ -66,7 +61,11 @@ class InvestigatorLogin:
         root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
 
+        self.db = store.connect(DATA_DIR)
+        self.setup = not self.db.execute("SELECT 1 FROM users").fetchone()
         self.build()
+        if self.setup:
+            self.status.config(text="First admin • Password must have at least 12 characters")
 
     def build(self):
         top = tk.Frame(self.root, bg=BG)
@@ -74,7 +73,7 @@ class InvestigatorLogin:
 
         try:
             img = Image.open(LOGO_FILE).convert("RGBA")
-            img.thumbnail((125, 125))
+            img.thumbnail((86, 86))
             self.logo = ImageTk.PhotoImage(img)
             tk.Label(top, image=self.logo, bg=BG).pack()
         except Exception:
@@ -93,7 +92,7 @@ class InvestigatorLogin:
             font=("Arial", 14), fg=WHITE, bg=BG
         ).pack(pady=(0, 25))
 
-        card = tk.Frame(self.root, bg=CARD, width=440, height=330)
+        card = tk.Frame(self.root, bg=CARD, width=450, height=365)
         card.pack(padx=50)
         card.pack_propagate(False)
 
@@ -125,7 +124,7 @@ class InvestigatorLogin:
         self.password_entry.pack(fill="x", padx=45, ipady=9, pady=(5, 20))
 
         tk.Button(
-            card, text="ACCESS INVESTIGATION DASHBOARD",
+            card, text="CREATE ADMIN" if self.setup else "SIGN IN",
             command=self.authenticate,
             font=("Arial", 12, "bold"),
             bg=GREEN, fg="#06111d",
@@ -146,28 +145,20 @@ class InvestigatorLogin:
         investigator_id = self.id_entry.get().strip().upper()
         password = self.password_entry.get()
 
-        if investigator_id not in AUTHORIZED_INVESTIGATORS:
-            self.status.config(
-                text="ACCESS DENIED — Unauthorized Investigator ID",
-                fg=RED
-            )
-            messagebox.showerror(
-                "WatchX Security",
-                "This Investigator ID is not authorized."
-            )
+        self.password_entry.delete(0,"end")
+        try:
+            if self.setup:
+                if not password or password != simpledialog.askstring(
+                        "Setup", "Repeat administrator password", show="*", parent=self.root):
+                    raise ValueError("Passwords must match.")
+                ops.add_user(self.db,None,investigator_id,password,"Admin")
+                self.setup = False
+            if not ops.login(self.db,investigator_id,password):
+                self.status.config(text="Access denied. Five failures lock sign-in for one minute.",fg=RED)
+                return
+        except Exception as exc:
+            messagebox.showerror("WatchX",str(exc),parent=self.root)
             return
-
-        if password != AUTHORIZED_INVESTIGATORS[investigator_id]:
-            self.status.config(
-                text="ACCESS DENIED — Incorrect password",
-                fg=RED
-            )
-            messagebox.showerror(
-                "WatchX Security",
-                "Incorrect password."
-            )
-            return
-
         self.authenticated = True
         self.investigator_id = investigator_id
         self.status.config(text="Authentication successful", fg=GREEN)
@@ -498,6 +489,9 @@ class WatchXDashboard:
 
     def auto_refresh(self):
         try:
+            if self.db.execute("SELECT 1 FROM users").fetchone() and not ops.role(self.db,self.investigator_id):
+                self.root.destroy()
+                return
             if self.db.execute("PRAGMA data_version").fetchone()[0] != self.version:
                 self.load_records()
         except Exception as exc:
@@ -646,6 +640,8 @@ class WatchXDashboard:
 
         time_seconds, frame, vehicle_id, vehicle_type, plate, confidence, votes = values[:7]
         event = self.by_id[selected[0]]
+        with self.db:
+            ops.audit(self.db,self.investigator_id,"Opened event " + selected[0])
 
         # ----------------------------------------------------
         # FIND ALL RECORDS FOR THIS VEHICLE ID
@@ -1320,6 +1316,7 @@ if __name__ == "__main__":
     login_root = tk.Tk()
     login = InvestigatorLogin(login_root)
     login_root.mainloop()
+    login.db.close()
 
     if login.authenticated:
         dashboard_root = tk.Tk()

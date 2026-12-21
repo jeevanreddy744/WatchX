@@ -112,20 +112,35 @@ class LiveTests(unittest.TestCase):
         import watchx_desktop as ui
         root = ui.tk.Tk()
         self.addCleanup(root.destroy)
-        app = ui.WatchXApp(root)
-        secret = "rtsp://example.invalid/private-feed"
-        proc = MagicMock()
-        proc.stdout = io.BytesIO(b"LIVE:Connected\n")
-        proc.wait.return_value = 0
-        with patch.object(ui.messagebox, "askyesnocancel", return_value=False), \
-                patch.object(ui.simpledialog, "askstring", side_effect=[secret, "A", "Gate"]), \
-                patch.object(ui.subprocess, "Popen", return_value=proc) as popen:
+        import watchx_ops as ops
+        import watchx_console as console
+        with TemporaryDirectory() as folder, patch.object(ui,"WATCHX_DATA_DIR",Path(folder)):
+            with closing(store.connect(folder)) as db:
+                ops.add_user(db,None,"TEST","testing controls 234","Admin")
+                for key in ("A","B"):
+                    ops.save_camera(db,"TEST",key,"Gate","","RTSP")
+            app = ui.WatchXApp(root,"TEST")
             app.start_live()
-            self.assertTrue(app.processing)
-            self.assertNotIn(secret, str(popen.call_args.args))
-            app.stop_live()
-            proc.stdin.close.assert_called()
-            root.after(400, root.quit)
-            root.mainloop()
-            self.assertFalse(app.processing)
-            self.assertEqual(app.live_btn.cget("state"), "normal")
+            panel = app.console
+            secret = "rtsp://example.invalid/private-feed"
+            processes = [MagicMock(), MagicMock()]
+            for proc in processes:
+                proc.stdout = io.BytesIO(b"LIVE:Connected\n")
+                proc.wait.return_value = 0
+            with patch.object(console,"ask",return_value=secret), patch.object(
+                    console.subprocess,"Popen",side_effect=processes) as popen:
+                for key in ("A","B"):
+                    panel.registry.selection_set(key)
+                    panel.start()
+                self.assertEqual(len(panel.feeds),2)
+                self.assertNotIn(secret,str(popen.call_args.args))
+                self.assertEqual(popen.call_args.kwargs["env"]["WATCHX_CAMERA"],"B")
+                panel.feeds["A"].stop()
+                processes[0].stdin.close.assert_called()
+                processes[1].stdin.close.assert_not_called()
+                panel.stop_all()
+                root.after(450,root.quit)
+                root.mainloop()
+                self.assertFalse(panel.feeds)
+                self.assertEqual(app.live_btn.cget("state"), "normal")
+            app.db.close()

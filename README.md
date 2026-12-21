@@ -1,31 +1,75 @@
-WatchX
+# WatchX 2.0 · Development build
 
-## Phase 2 · Live camera preview
+Single-computer prototype for reviewing authorized video. Check [Actions](../../actions)
+for the latest test results and Windows build. The v1 release does not include these features.
 
-Run the updated Python sources together using the same environment as the
-offline application. Include watchx_live.py. The existing Windows EXE predates
-these changes. Live capture requires OpenCV with webcam support or FFmpeg
-RTSP support and capture timeouts.
+## Start on Windows
 
-1. Select **Live camera**. Choose Yes for a webcam (usually index 0) or No
-   for an authorized RTSP camera. Enter the camera URL only in the masked dialog.
-2. Enter a camera ID and optional location. A preview opens while the models
-   load. Green boxes show vehicle detections. Open Dashboard from the main
-   window for stable plate results. Camera access and model downloads may
-   require permissions or network connectivity on the first run.
-3. Use **Stop camera** or close the preview to stop. One camera can run at
-   a time. Failed opens and reads retry after 1, 2, 4, 8, 16 and then 30
-   seconds. Check the address, credentials and network if retries continue.
-   A stalled webcam driver may require stopping and restarting the camera.
+1. Download the Windows artifact from a successful branch run. Extract all ZIP layers
+   to a new writable folder. Keep the runtime and models beside WatchX.exe.
+   The launcher is unsigned. Only run a build you trust.
+2. On the first start, create a local administrator before sharing the machine.
+   Choose a 2–32 character ID and a unique password of 12 or more characters.
+   Old demo credentials no longer work. Keep a second administrator for recovery.
+3. Use **Accounts & audit** to add or disable accounts. Admins manage accounts
+   and view the last 300 audit entries. Operators can manage cameras, process
+   videos, review matches and export. Viewers can inspect the dashboard and
+   reports on screen. Close the main launcher and any evidence windows to sign out.
+4. The evidence dashboard requests a separate sign-in. It can stay open
+   while the launcher runs. Keep all WatchX windows under your control.
 
-The stream URL is passed to the local worker via its environment and omitted
-from command arguments and saved records. Keep URLs, credentials and footage
-out of GitHub. Use trusted networks for RTSP. The current login is for demos.
+For source use Python 3.12 with Tk, Pillow, ultralytics, torch, torchvision,
+lap, OpenCV and fast-plate-ocr[onnx]==1.1.0. Run `python watchx_desktop.py`.
+The first OCR run needs internet access for the global recognition model.
+Use `build_windows.ps1` only on a fresh Windows runner in a clean checkout.
+The build includes the Python runtime and a compiled launcher. It does not
+install anything system-wide on the target. See versions.txt in the bundle.
 
-Live event times reflect receipt on the computer, not a camera clock. The
-preview is capped at five updates per second. Under load the worker skips
-older frames to limit delay and may miss detections. Each reconnect starts a
-new track history. Evidence accumulates locally until you remove it.
+## Monitor
+
+- In **Cameras**, choose Add. Assign a unique ID, location, optional decimal
+  latitude and longitude separated by a comma, and webcam index or RTSP.
+  Select the row and click Start. Enter an authorized RTSP URL when prompted.
+  Addresses stay in the worker environment and are omitted from the camera list.
+  Keep private URLs and footage out of the repository. Use trusted networks.
+- Start up to four feeds in **Monitor**. Each runs its own models, tracker and
+  retry loop. Begin with one on low-memory machines. Tile previews update at
+  most five times per second. Stop a camera before editing its profile. Closing
+  Operations hides it while monitoring continues. Reopen it from the launcher.
+- Live timestamps use local frame receipt time. Failed connections retry with
+  increasing delays up to 30 seconds. Reconnection starts a fresh session.
+  Stalled webcam drivers may need a manual restart.
+
+## Review and report
+
+- In **Alerts**, use Watch plate and enter the exact plate and review note.
+  New stable plate matches generate a local candidate, count and audible bell
+  while Operations is running. The inbox displays the latest 500. Verify evidence
+  before marking a match reviewed. Matches do not establish identity or wrongdoing.
+- **History & reports** filters by plate, camera ID and local date. Click Apply
+  or select a camera and choose History. CSV exports the filtered results.
+  For a single plate, Save sighting map produces a printable, offline HTML
+  coordinate plot and chronological table. Open it in a browser to print to PDF.
+  There are no street tiles, inferred roads, or visual re-identification.
+  Unknown times sort last. Clock quality, OCR errors and duplicate plates matter.
+- Coordinates are copied when each session begins. For imported video, use the
+  same camera ID and location as the profile. Existing records retain their
+  original metadata. Locations cannot be reconstructed from unknown footage.
+
+## Data protection and testing
+
+Use a trusted computer with restricted OS file permissions. Passwords use a
+unique salt and PBKDF2. Five failed attempts lock an ID for one minute.
+The database, exports and images are local, unencrypted, and accessible to
+someone with filesystem access. Audit records are not tamper-proof. This is
+a prototype, not an operational evidence or enforcement system.
+Back up the entire watchx_data directory with all processes closed. Copy that
+folder into a fresh installation before first use to retain existing history.
+Do not overwrite it with an empty folder. No automatic retention limit is set.
+
+Run `xvfb-run -a python -m unittest discover -v` on Linux with Tk, Pillow and
+opencv-python-headless. Model responses in the integration tests are simulated.
+Test real cameras, recognition quality and resource use before relying on a build.
 
 ## Phase 1 · Local history
 
@@ -50,6 +94,8 @@ and close older versions. Do not commit case data or real camera footage.
   Linux use `xvfb-run -a python -m unittest -v test_watchx_store` with Pillow
   and Tk installed to include the dashboard test. These use synthetic data.
 
+
+## Original MVP overview and roadmap
 
 AI-Powered Vehicle Investigation \& Road Surveillance System
 
@@ -1665,57 +1711,3 @@ The dashboard maintains a history of detected vehicle events for investigation a
 
 
 
-\## 🔐 Investigator Authentication
-
-
-
-WatchX includes an investigator authentication layer for accessing the investigation dashboard.
-
-
-
-The dashboard requires a valid authorized investigator ID and password before access is granted.
-
-
-
-\### Authorized Investigator IDs
-
-
-
-The current MVP uses predefined investigator IDs:
-
-
-
-\- `24VE1A05HC`
-
-\- `24VE1AO5KD`
-
-\- `24VE1AO5JH`
-
-\- `24VE1A05HA`
-
-
-
-> \*\*Security Note:\*\* The current MVP uses fixed credentials for demonstration and prototype purposes. Production deployment should use secure credential storage, password hashing, role-based access control, account management, and secure authentication mechanisms.
-
-
-
-\### Dashboard Access
-
-
-
-1\. Launch WatchX.
-
-2\. Process the CCTV footage.
-
-3\. Open the Investigation Dashboard.
-
-4\. Enter an authorized investigator ID.
-
-5\. Enter the configured password.
-
-6\. Access the investigation dashboard.
-
-
-
-\---
-and the password is : WatchX@2026
