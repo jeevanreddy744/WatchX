@@ -1,5 +1,6 @@
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from watchx_store import parse_start
+from tkinter import simpledialog, filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 from pathlib import Path
 import shutil
@@ -50,7 +51,7 @@ LOGO_PATH = BASE_DIR / "WatchX_Logo.png"
 
 # All WatchX components share this directory.
 # This prevents the OCR engine and dashboard from using
-# different CSV/evidence locations.
+# different database/evidence locations.
 WATCHX_DATA_DIR = (
     APP_ROOT / "watchx_data"
 )
@@ -385,6 +386,26 @@ class WatchXApp:
         print("WATCHX START PROCESSING")
         print("==============================================")
 
+        self.metadata = {}
+        for key, prompt in (
+            ("WATCHX_CAMERA", "Camera ID (reuse the same ID for the same camera)"),
+            ("WATCHX_LOCATION", "Camera location"),
+            ("WATCHX_START", "Recording start in local time (YYYY-MM-DD HH:MM:SS)"),
+        ):
+            while True:
+                answer = simpledialog.askstring(
+                    "Video details", prompt + "\nLeave blank if unknown.", parent=self.root)
+                if answer is None:
+                    return
+                try:
+                    if key == "WATCHX_START":
+                        parse_start(answer.strip())
+                except ValueError:
+                    messagebox.showerror("Invalid date", "Use YYYY-MM-DD HH:MM:SS or leave blank.")
+                    continue
+                self.metadata[key] = answer.strip()
+                break
+
         self.processing = True
 
         self.select_btn.config(
@@ -476,9 +497,10 @@ class WatchXApp:
                 creation_flags = subprocess.CREATE_NO_WINDOW
 
             # Pass the shared data directory to the OCR engine.
-            # plate_ocr.py / plate_ocr.exe will write its CSV and
+            # plate_ocr.py / plate_ocr.exe will write its database and
             # evidence into this common location.
             process_env = os.environ.copy()
+            process_env.update(self.metadata)
             process_env["WATCHX_DATA_DIR"] = str(
                 WATCHX_DATA_DIR.resolve()
             )

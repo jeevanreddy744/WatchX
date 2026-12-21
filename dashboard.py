@@ -2,8 +2,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import Image, ImageTk
 from pathlib import Path
-import csv
-from datetime import datetime
+import watchx_store as store
 
 # ============================================================
 # WATCHX DASHBOARD
@@ -26,14 +25,7 @@ else:
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-CSV_FILE = DATA_DIR / "watchx_records.csv"
 
-EVIDENCE_DIR = DATA_DIR / "evidence"
-VEHICLE_EVIDENCE_DIR = EVIDENCE_DIR / "vehicles"
-PLATE_EVIDENCE_DIR = EVIDENCE_DIR / "plates"
-
-VEHICLE_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-PLATE_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
 
 LOGO_FILE = BASE_DIR / "WatchX_Logo.png"
 
@@ -187,7 +179,8 @@ class WatchXDashboard:
         self.root = root
         self.investigator_id = investigator_id
         self.records = []
-        self.last_csv_signature = None
+        self.db = store.connect(DATA_DIR)
+        self.version = None
 
         root.title("WatchX - AI Vehicle Investigation Dashboard")
         root.geometry("1450x900")
@@ -364,7 +357,7 @@ class WatchXDashboard:
 
         columns = (
             "time", "frame", "vehicle_id", "vehicle_type",
-            "plate", "confidence", "votes"
+            "plate", "confidence", "votes", "camera", "location", "detected", "source"
         )
 
         self.tree = ttk.Treeview(
@@ -382,7 +375,8 @@ class WatchXDashboard:
             "vehicle_type": "VEHICLE TYPE",
             "plate": "NUMBER PLATE",
             "confidence": "OCR CONFIDENCE",
-            "votes": "VOTES"
+            "votes": "VOTES", "camera": "CAMERA ID", "location": "LOCATION",
+            "detected": "EST. RECORDING TIME", "source": "VIDEO"
         }
 
         widths = {
@@ -392,7 +386,7 @@ class WatchXDashboard:
             "vehicle_type": 170,
             "plate": 220,
             "confidence": 170,
-            "votes": 100
+            "votes": 85, "camera": 130, "location": 180, "detected": 285, "source": 220
         }
 
         for col in columns:
@@ -408,6 +402,9 @@ class WatchXDashboard:
         )
         self.tree.configure(yscrollcommand=scrollbar.set)
 
+        horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=self.tree.xview)
+        horizontal.pack(side="bottom", fill="x")
+        self.tree.configure(xscrollcommand=horizontal.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
@@ -487,85 +484,26 @@ class WatchXDashboard:
         ).pack(anchor="w")
 
     # --------------------------------------------------------
-    # CSV LOADING
-    # --------------------------------------------------------
-    def get_csv_signature(self):
-        if not CSV_FILE.exists():
-            return None
-        try:
-            stat = CSV_FILE.stat()
-            return (stat.st_mtime_ns, stat.st_size)
-        except Exception:
-            return None
-
+    # Read the version before the snapshot so concurrent inserts trigger another refresh.
     def load_records(self):
-        if not CSV_FILE.exists():
-            self.records = []
-            self.display_records([])
-            self.update_summary()
-            self.record_status.config(text="0 records")
-            self.status.config(
-                text=f"Waiting for records: {CSV_FILE.name}"
-            )
-            self.last_csv_signature = None
-            return
-
         try:
-            new_records = []
-
-            with open(
-                CSV_FILE, "r", newline="", encoding="utf-8-sig"
-            ) as file:
-                reader = csv.DictReader(file)
-
-                for row in reader:
-                    if row and any(
-                        str(value).strip() for value in row.values()
-                    ):
-                        new_records.append(row)
-
-            self.records = new_records
-            self.last_csv_signature = self.get_csv_signature()
-
-            query = self.search_entry.get().strip()
-            if query:
-                self.search_records()
-            else:
-                self.display_records(self.records)
-
+            version = self.db.execute("PRAGMA data_version").fetchone()[0]
+            self.records = store.records(self.db)
+            self.by_id = {str(row["event_id"]): row for row in self.records}
+            self.search_records()
             self.update_summary()
+            self.version = version
+        except Exception as exc:
+            self.status.config(text=f"History unavailable: {exc}")
 
-            self.status.config(
-                text=(
-                    f"Loaded {len(self.records)} records • "
-                    f"Last updated {datetime.now().strftime('%H:%M:%S')}"
-                )
-            )
-
-        except PermissionError:
-            self.status.config(
-                text="CSV is currently being written — waiting..."
-            )
-        except Exception as e:
-            self.status.config(text=f"CSV read error: {e}")
-
-    # --------------------------------------------------------
-    # AUTOMATIC LIVE REFRESH
-    # --------------------------------------------------------
     def auto_refresh(self):
         try:
-            signature = self.get_csv_signature()
-
-            if signature != self.last_csv_signature:
+            if self.db.execute("PRAGMA data_version").fetchone()[0] != self.version:
                 self.load_records()
-
-        except Exception:
-            pass
-
-        # Check every 2 seconds while dashboard is open.
+        except Exception as exc:
+            self.status.config(text=f"Refresh failed: {exc}")
         self.root.after(2000, self.auto_refresh)
 
-    # --------------------------------------------------------
     # DISPLAY
     # --------------------------------------------------------
     def display_records(self, records):
@@ -586,15 +524,16 @@ class WatchXDashboard:
 
             self.tree.insert(
                 "",
-                "end",
+                "end", iid=str(row["event_id"]),
                 values=(
-                    row.get("time_seconds", ""),
+                    row["time_seconds"] if row["time_seconds"] is not None else "Unknown",
                     row.get("frame", ""),
                     row.get("vehicle_id", ""),
                     row.get("vehicle_type", ""),
                     row.get("plate", ""),
                     self.format_confidence(confidence_value),
-                    row.get("votes", "")
+                    row.get("votes", ""), row["camera_id"], row["location"],
+                    row["detected_at"] or "Unknown", row["source"]
                 ),
                 tags=(tag,)
             )
@@ -671,8 +610,9 @@ class WatchXDashboard:
                 str(row.get("vehicle_id", "")),
                 str(row.get("plate", "")),
                 str(row.get("vehicle_type", "")),
-                str(row.get("time_seconds", "")),
-                str(row.get("frame", ""))
+                str(row["time_seconds"] if row["time_seconds"] is not None else "Unknown"),
+                str(row.get("frame", "")), row["camera_id"], row["location"],
+                row["source"], row["detected_at"] or "", row["session_id"]
             ]).upper()
 
             if query in searchable:
@@ -704,7 +644,8 @@ class WatchXDashboard:
         if len(values) < 7:
             return
 
-        time_seconds, frame, vehicle_id, vehicle_type, plate, confidence, votes = values
+        time_seconds, frame, vehicle_id, vehicle_type, plate, confidence, votes = values[:7]
+        event = self.by_id[selected[0]]
 
         # ----------------------------------------------------
         # FIND ALL RECORDS FOR THIS VEHICLE ID
@@ -712,7 +653,7 @@ class WatchXDashboard:
         vehicle_history = []
 
         for row in self.records:
-            if str(row.get("vehicle_id", "")).strip() == str(vehicle_id).strip():
+            if row["session_id"] == event["session_id"] and row["vehicle_id"] == event["vehicle_id"]:
                 vehicle_history.append(row)
 
         def get_time(row):
@@ -749,7 +690,7 @@ class WatchXDashboard:
         # ----------------------------------------------------
         # EVIDENCE DIRECTORIES
         # ----------------------------------------------------
-        evidence_dir = DATA_DIR / "evidence"
+        evidence_dir = store.evidence_root(DATA_DIR, event["session_id"])
         vehicle_evidence_dir = evidence_dir / "vehicles"
         plate_evidence_dir = evidence_dir / "plates"
 
@@ -1093,21 +1034,9 @@ class WatchXDashboard:
                 / f"vehicle_{vehicle_id}_frame_{selected_frame_text}.jpg"
             )
 
-            plate_candidates = list(
-                plate_evidence_dir.glob(
-                    f"plate_{vehicle_id}_frame_{selected_frame_text}_*.jpg"
-                )
+            plate_path = plate_evidence_dir / (
+                f"plate_{vehicle_id}_frame_{selected_frame_text}_{selected_plate_text}.jpg"
             )
-
-            plate_path = None
-
-            for candidate in plate_candidates:
-                if selected_plate_text and selected_plate_text in candidate.stem.upper():
-                    plate_path = candidate
-                    break
-
-            if plate_path is None and plate_candidates:
-                plate_path = plate_candidates[0]
 
             show_image_or_message(
                 vehicle_image_holder,
@@ -1156,7 +1085,11 @@ class WatchXDashboard:
             ("Detection Votes", votes),
             ("Time Detected", f"{time_seconds} seconds"),
             ("Video Frame", frame),
-            ("Investigator", self.investigator_id)
+            ("Investigator", self.investigator_id),
+            ("Camera ID", event["camera_id"]), ("Location", event["location"]),
+            ("Recording time (estimated)", event["detected_at"] or "Unknown"),
+            ("Imported (UTC)", event["imported_at"]),
+            ("Video", event["source"]), ("Session", event["session_id"])
         ]
 
         for index, (label, value) in enumerate(current_information):
@@ -1300,7 +1233,7 @@ class WatchXDashboard:
                 "",
                 "end",
                 values=(
-                    row.get("time_seconds", ""),
+                    row["time_seconds"] if row["time_seconds"] is not None else "Unknown",
                     row.get("frame", ""),
                     row.get("plate", ""),
                     self.format_confidence(confidence_value),
@@ -1390,8 +1323,13 @@ if __name__ == "__main__":
 
     if login.authenticated:
         dashboard_root = tk.Tk()
-        app = WatchXDashboard(
-            dashboard_root,
-            login.investigator_id
-        )
-        dashboard_root.mainloop()
+        try:
+            app = WatchXDashboard(dashboard_root, login.investigator_id)
+        except Exception as error:
+            messagebox.showerror("Cannot open history", str(error))
+            dashboard_root.destroy()
+        else:
+            try:
+                dashboard_root.mainloop()
+            finally:
+                app.db.close()

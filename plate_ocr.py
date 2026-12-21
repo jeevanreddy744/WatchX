@@ -4,7 +4,7 @@ import re
 import time
 import sys
 import os
-import csv
+import watchx_store as store
 from pathlib import Path
 from collections import defaultdict
 from ultralytics import YOLO
@@ -30,16 +30,7 @@ else:
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 VIDEO_DIR = DATA_DIR / "videos"
-EVIDENCE_DIR = DATA_DIR / "evidence"
-
-VEHICLE_EVIDENCE_DIR = EVIDENCE_DIR / "vehicles"
-PLATE_EVIDENCE_DIR = EVIDENCE_DIR / "plates"
-
 VIDEO_DIR.mkdir(parents=True, exist_ok=True)
-VEHICLE_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-PLATE_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-
-CSV_PATH = str(DATA_DIR / "watchx_records.csv")
 
 VIDEO_PATH = (
     sys.argv[1]
@@ -49,9 +40,6 @@ VIDEO_PATH = (
 
 VEHICLE_MODEL_PATH = str(BASE_DIR / "yolo11n.pt")
 PLATE_MODEL_PATH = str(BASE_DIR / "license_plate_detector.pt")
-
-VEHICLE_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-PLATE_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
 
 # Balanced for a laptop: enough plate detail without making
 # the whole application unnecessarily slow.
@@ -115,21 +103,16 @@ print(f"Source FPS: {SOURCE_FPS:.2f}")
 print("Background processing started.\n", flush=True)
 
 # ============================================================
-# CSV RECORDING
-# ============================================================
-
-csv_file = open(CSV_PATH, "w", newline="", encoding="utf-8")
-csv_writer = csv.writer(csv_file)
-csv_writer.writerow([
-    "time_seconds",
-    "frame",
-    "vehicle_id",
-    "vehicle_type",
-    "plate",
-    "ocr_confidence",
-    "votes"
-])
-csv_file.flush()
+# Persistent history and isolated evidence for this import
+db = store.connect(DATA_DIR)
+session_id = store.start_session(
+    db, VIDEO_PATH, os.getenv("WATCHX_CAMERA", ""), os.getenv("WATCHX_LOCATION", ""),
+    os.getenv("WATCHX_START", ""))
+root = store.evidence_root(DATA_DIR, session_id)
+VEHICLE_EVIDENCE_DIR = root / "vehicles"
+PLATE_EVIDENCE_DIR = root / "plates"
+for directory in (VEHICLE_EVIDENCE_DIR, PLATE_EVIDENCE_DIR):
+    directory.mkdir(parents=True, exist_ok=True)
 
 vehicle_records = defaultdict(lambda: {
     "readings": [],
@@ -604,7 +587,7 @@ def save_evidence_images(vehicle, frame_no, frame, plate_box, plate_text):
     Save the vehicle frame crop and the detected number-plate crop.
 
     These files are linked to the same Vehicle ID and frame number
-    used by the CSV record, so the dashboard can later display
+    used by the database record, so the dashboard can later display
     the correct evidence for an investigation.
     """
     vehicle_id = vehicle["id"]
@@ -624,12 +607,10 @@ def save_evidence_images(vehicle, frame_no, frame, plate_box, plate_text):
         / f"vehicle_{vehicle_id}_frame_{frame_no}.jpg"
     )
 
-    if vehicle_crop.size > 0:
-        cv2.imwrite(
-            str(vehicle_image_path),
-            vehicle_crop,
-            [cv2.IMWRITE_JPEG_QUALITY, 95]
-        )
+    if not vehicle_crop.size:
+        raise ValueError("Empty vehicle evidence")
+    if not cv2.imwrite(str(vehicle_image_path), vehicle_crop, [cv2.IMWRITE_JPEG_QUALITY, 95]):
+        raise OSError(f"Cannot save {vehicle_image_path}")
 
     # Save number-plate crop.
     plate_image_path = (
@@ -637,15 +618,11 @@ def save_evidence_images(vehicle, frame_no, frame, plate_box, plate_text):
         / f"plate_{vehicle_id}_frame_{frame_no}_{safe_plate}.jpg"
     )
 
-    if plate_box is not None:
-        plate_crop = crop_plate(frame, plate_box)
-
-        if plate_crop is not None and plate_crop.size > 0:
-            cv2.imwrite(
-                str(plate_image_path),
-                plate_crop,
-                [cv2.IMWRITE_JPEG_QUALITY, 98]
-            )
+    plate_crop = crop_plate(frame, plate_box) if plate_box is not None else None
+    if plate_crop is None or not plate_crop.size:
+        raise ValueError("Empty plate evidence")
+    if not cv2.imwrite(str(plate_image_path), plate_crop, [cv2.IMWRITE_JPEG_QUALITY, 98]):
+        raise OSError(f"Cannot save {plate_image_path}")
 
     print(
         f"[EVIDENCE SAVED] Vehicle ID: {vehicle_id} | "
@@ -679,7 +656,7 @@ def record_stable(vehicle, frame_no, frame):
 
     record["recorded_plate"] = plate
 
-    # Save evidence at the same moment that the stable CSV
+    # Save evidence at the same moment that the stable database
     # investigation record is created.
     save_evidence_images(
         vehicle,
@@ -689,23 +666,8 @@ def record_stable(vehicle, frame_no, frame):
         plate
     )
 
-    seconds = (
-        frame_no / SOURCE_FPS
-        if SOURCE_FPS
-        else 0.0
-    )
-
-    csv_writer.writerow([
-        f"{seconds:.2f}",
-        frame_no,
-        vehicle_id,
-        vehicle["name"],
-        plate,
-        f"{confidence:.2f}",
-        votes
-    ])
-
-    csv_file.flush()
+    store.record(db, session_id, frame_no, SOURCE_FPS, vehicle_id,
+                 vehicle["name"], plate, float(confidence), int(votes))
 
     print(
         f"[RECORDED] Vehicle ID: {vehicle_id} | "
@@ -1065,7 +1027,7 @@ try:
         # ======================================================
         # IMPORTANT:
         # record_stable() was defined earlier but was never called.
-        # OCR therefore worked, but the CSV stayed empty.
+        # OCR therefore worked, but the database stayed empty.
         for vehicle in current_vehicles:
             if vehicle["id"] != -1:
                 record_stable(
@@ -1116,13 +1078,13 @@ try:
 finally:
 
     cap.release()
-    csv_file.close()
+    db.close()
 
 
 print("PROGRESS:100", flush=True)
 print()
 print("=" * 64)
 print("WatchX processing completed.", flush=True)
-print(f"Records saved to: {CSV_PATH}", flush=True)
+print(f"Records saved to: {DATA_DIR / 'watchx.sqlite3'}", flush=True)
 print("PROCESSING_COMPLETED", flush=True)
 print("=" * 64, flush=True)

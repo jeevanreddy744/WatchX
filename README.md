@@ -1,5 +1,29 @@
 WatchX
 
+## Phase 1 · Local history
+
+Run `python watchx_desktop.py` with the existing WatchX dependencies. The
+launcher, OCR engine, dashboard and watchx_store.py must be updated together.
+Older Windows executables still use CSV. Back up watchx_data before upgrading
+and close older versions. Do not commit case data or real camera footage.
+
+- Enter a stable camera ID and location for each import. Use a different ID
+  for each camera. Blank fields mean unknown. Cancel stops the import.
+- Enter the first frame's date and time in the computer's local time zone
+  using `YYYY-MM-DD HH:MM:SS`. Event times are estimates based on frame number
+  and the source FPS. Variable frame rates can introduce drift. Without a start
+  time or usable FPS, the event clock stays unknown. Import time is separate.
+- Search by plate, camera, location, date or filename. Scroll right for source
+  details. A vehicle track belongs to one import. Repeat imports are distinct.
+- The first connection imports the existing watchx_records.csv once and leaves
+  it intact. Legacy times remain video offsets. New records go to
+  watchx_data/watchx.sqlite3 and images to watchx_data/evidence/<session ID>/.
+  Back up the entire folder with WatchX closed. No automatic deletion.
+- Run `python -m unittest -v test_watchx_store` for the storage checks. On
+  Linux use `xvfb-run -a python -m unittest -v test_watchx_store` with Pillow
+  and Tk installed to include the dashboard test. These use synthetic data.
+
+
 AI-Powered Vehicle Investigation \& Road Surveillance System
 
 
@@ -1316,7 +1340,7 @@ WatchX/
 
 ├── watchx\_data/
 
-│   ├── watchx\_records.csv
+│   ├── watchx.sqlite3
 
 │   └── evidence/
 
@@ -1346,7 +1370,7 @@ Computer Vision	OpenCV
 
 Desktop UI	Tkinter
 
-Data Storage	CSV / File System
+Data Storage SQLite / File System
 
 Packaging	PyInstaller
 
