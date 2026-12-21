@@ -5,7 +5,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,4 +31,28 @@ jobs:
       - name: Test history, camera recovery, preview and desktop controls
         run: |
           python -m pip install Pillow opencv-python-headless
-          xvfb-run -a python -m unittest -v test_watchx_store test_watchx_live
+          xvfb-run -a python -m unittest discover -v
+
+  windows:
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Build Windows launcher and test both detectors
+        shell: pwsh
+        run: ./build_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WatchX-Windows-x64
+          path: WatchX-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
