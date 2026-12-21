@@ -1,0 +1,30 @@
+name: WatchX checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile Python and test plate formatting without loading AI models
+        run: |
+          python -m compileall -q .
+          python - <<'PY'
+          import ast, pathlib, re
+          tree = ast.parse(pathlib.Path('plate_ocr.py').read_text(encoding='utf-8'))
+          names = {'clean_text', 'normalize_plate', 'valid_indian_plate'}
+          tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+          exec(compile(tree, 'plate_ocr.py', 'exec'))
+          assert clean_text('ab-12 cd 3456') == 'AB12CD3456'
+          assert normalize_plate('AB1OCD3456') == 'AB10CD3456'
+          assert valid_indian_plate('AB12CD3456')
+          assert not valid_indian_plate('UNKNOWN')
+          print('All 4 plate formatting checks passed')
+          PY
