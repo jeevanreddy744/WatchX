@@ -83,3 +83,20 @@ class Operations(unittest.TestCase):
         ops.report(self.path/"test.csv",rows)
         with (self.path/"test.csv").open(encoding="utf-8-sig") as stream:
             self.assertEqual(next(csv.DictReader(stream))["source"],"'=3+4")
+
+    def test_search_normalizes_user_input(self):
+        self.event("Gate")
+        self.assertEqual(len(ops.sightings(self.db," ab 12-cd3456 ",day="2026-1-1")),1)
+
+    def test_export_aligns_columns(self):
+        path = self.path / "rows.csv"
+        ops.report(path, [{"camera":"A","plate":"TEST1"},{"plate":"TEST2","camera":"B"}])
+        with path.open(encoding="utf-8-sig") as stream:
+            self.assertEqual(list(csv.DictReader(stream))[1], {"camera":"B","plate":"TEST2"})
+
+    def test_bad_export_preserves_previous_file(self):
+        path = self.path / "rows.csv"
+        path.write_text("previous")
+        with self.assertRaises(ValueError):
+            ops.report(path, [{"a":1},{"b":2}])
+        self.assertEqual(path.read_text(),"previous")

@@ -135,7 +135,8 @@ def review(db, actor, event_id):
 
 def sightings(db, plate="", camera="", day=""):
     if day:
-        datetime.strptime(day, "%Y-%m-%d")
+        day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
+    plate = "".join(plate.upper().split()).replace("-", "")
     rows = db.execute("""
       SELECT d.event_id,d.plate,d.detected_at,s.camera_id,s.location,d.vehicle_type,
              d.ocr_confidence,d.frame,d.time_seconds,s.source,d.session_id,p.lat,p.lon
@@ -154,11 +155,14 @@ def report(path, rows):
         if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
             return "'" + value
         return value
+    columns = list(rows[0])
+    if any(set(row) != set(columns) for row in rows):
+        raise ValueError("Inconsistent report columns.")
     with Path(path).open("w", encoding="utf-8-sig", newline="") as out:
         writer = csv.writer(out)
-        writer.writerow(rows[0].keys())
+        writer.writerow([safe(k) for k in columns])
         for r in rows:
-            writer.writerow([safe(v) for v in r.values()])
+            writer.writerow([safe(v) for v in (r[k] for k in columns)])
 
 
 def map_html(rows):
