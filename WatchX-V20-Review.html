@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>WatchX · Plate reading audit</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f6;color:#132e39;font:16px/1.5 system-ui}main,header div{width:min(94%,995px);margin:auto}
+header{background:#102d37;color:white;padding:36px 0;border-bottom:5px solid #40c4ac}
+small,b{font-size:12px;letter-spacing:.12em;text-transform:uppercase}small{color:#9dead8}
+h1{font-size:clamp(28px,5vw,45px);letter-spacing:-.04em;line-height:1.1;margin:16px 0 10px}p{max-width:78ch;margin:10px 0}
+section,article{background:white;border:1px solid #d6e1e6;border-radius:12px;padding:20px}
+section{margin:24px 0}textarea{display:block;background:#f6f9fa;width:100%;padding:13px;border:1px solid #a9bdc5;border-radius:6px;min-height:145px;font:14px/1.6 monospace;white-space:pre;overflow:auto}
+button{padding:11px 16px;margin:12px 6px 0 0;background:#066553;border:0;border-radius:6px;color:white;font-weight:600;cursor:pointer}
+button+button{background:#e6f2f0;color:#145245}button:disabled{opacity:.45}#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px}
+strong{display:block;font-size:27px;letter-spacing:-.04em;color:#075e53;overflow-wrap:anywhere}
+#state{color:#854115}footer{margin:20px 0 42px;color:#44606b}label{font-weight:bold}
+@media print{section,button{display:none}header{background:white;color:black}}
+</style>
+<header><div><small>WatchX &nbsp; / &nbsp; V20 · Offline evaluation</small><h1>Plate reading audit</h1><p>Compare manually labelled vehicles with candidate readings. Use one row per vehicle to avoid counting the same track twice.</p></div></header>
+<main><section><label for="data">Expected plate, observed plate</label><p>Use a dash for a missed vehicle or an extra detection. Spaces, hyphens and letter case are normalised.</p><textarea spellcheck="false" id="data"></textarea>
+<button id="run">Calculate</button><button id="sample">Load example</button><button id="save" disabled>Export summary</button>
+</section><p role="status" id="state"></p><div id="cards"></div><footer>Exact matches measure the supplied sample only. Check mismatches against the source images.<br>Processing stays in this tab. The JSON export contains aggregate results only.</footer></main>
+<script>
+"use strict";
+const el=id=>document.getElementById(id), box=el('data'), example="XX01AB1234,xx01-ab1234\nXX01AB1235,XX01AB123S\nXX01AB1236,-\n-,XX01AB9999";
+const need=(condition,msg)=>{if(!condition)throw Error(msg)};
+function num(x,max=1e9){
+ need((typeof x==='number'||(typeof x==='string'&&/^\d+(?:\.\d+)?$/.test(x)))&&Number.isFinite(+x)&&+x>=0&&+x<=max,'Check numeric ranges and required fields.');
+ return +x;
+}
+function fields(line,n){
+ const a=line.split(',').map(s=>s.trim());
+ need(a.length===n&&a.every(Boolean),'Check column count and empty fields.');
+ return a;
+}
+const sum=a=>a.reduce((s,x)=>s+x,0),avg=a=>sum(a)/a.length,round=x=>+x.toFixed(2);
+const pct=(a,b)=>b?round(100*a/b)+'%':'N/A';
+const p95=a=>[...a].sort((a,b)=>a-b)[Math.ceil(.95*a.length)-1];
+function analyze(lines){
+
+ let correct=0,extra=0,missed=0,wrong=0;
+ for(const l of lines){
+ const [a,b]=fields(l,2).map(x=>x==='-'?'':x.toUpperCase().replace(/[ -]/g,''));
+ need((a||b)&&[a,b].every(x=>/^[A-Z0-9]{0,20}$/.test(x)),'Use letters and digits or a single dash.');
+ if(!a)extra++;else if(!b)missed++;else if(a===b)correct++;else wrong++;
+ }
+ return {'Exact matches':correct,'Character mismatches':wrong,'Missed vehicles':missed,'Extra detections':extra,'Exact precision':pct(correct,correct+wrong+extra),'Exact recall':pct(correct,correct+wrong+missed)};
+
+}
+let summary;
+function reset(){
+ summary=null;el('save').disabled=true;el('cards').replaceChildren();el('state').textContent='Input changed. Calculate again.';
+}
+function calculate(){
+ reset();
+ try{
+  need(box.value.length<=2000000,'Use a sample under 2 million characters.');
+  const lines=box.value.trim().split(/\r?\n/).filter(l=>l.trim());
+  need(lines.length&&lines.length<=10000,'Use 1 to 10,000 non-empty lines.');
+  const result=analyze(lines);
+  for(const [key,value] of Object.entries(result)){
+   const node=document.createElement('article'),label=document.createElement('span'),metric=document.createElement('strong');
+   label.textContent=key;metric.textContent=value;node.append(label,metric);el('cards').append(node);
+  }
+  const sample=box.value.trim()===example.trim();
+  summary={project:'WatchX',example:sample,rows:lines.length,result};
+  el('state').textContent=(sample?'Synthetic example':'Custom input')+' · '+lines.length+' rows';
+  el('save').disabled=false;
+ }catch(e){el('state').textContent=e instanceof SyntaxError?'Invalid JSON. Check the input format.':e.message}
+}
+el('run').onclick=calculate;box.oninput=reset;
+el('sample').onclick=()=>{box.value=example;calculate()};
+el('save').onclick=()=>{
+ if(!summary)return;
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(summary,null,2)],{type:'application/json'}));
+ a.download='WatchX-summary.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+el('sample').click();
+</script></html>
